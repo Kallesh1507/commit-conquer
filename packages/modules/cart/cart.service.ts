@@ -17,17 +17,17 @@ import { ServiceError } from "../products/product.service";
 
 
 
-const SHIPPING_FLAT_RATE   = 599;   // $5.99 flat shipping in cents
-const FREE_SHIPPING_ABOVE  = 10000; // Free shipping over $100
-const TAX_RATE_PERCENT     = 8.875; // %
+const SHIPPING_FLAT_RATE = 599;   // $5.99 flat shipping in cents
+const FREE_SHIPPING_ABOVE = 10000; // Free shipping over $100
+const TAX_RATE_PERCENT = 8.875; // %
 
 
 
 const DISCOUNT_CODES: Record<string, { type: "percentage" | "fixed"; value: number }> = {
-  LAUNCH10:  { type: "percentage", value: 10 },
-  LAUNCH20:  { type: "percentage", value: 20 },
-  FLAT500:   { type: "fixed",      value: 500  },   // $5 off
-  FLAT1000:  { type: "fixed",      value: 1000 },   // $10 off
+  LAUNCH10: { type: "percentage", value: 10 },
+  LAUNCH20: { type: "percentage", value: 20 },
+  FLAT500: { type: "fixed", value: 500 },   // $5 off
+  FLAT1000: { type: "fixed", value: 1000 },   // $10 off
 };
 
 
@@ -38,20 +38,20 @@ const carts = new Map<string, Cart>();
 
 export const CartService = {
 
-  
+
 
   async create(email?: string): Promise<Cart> {
     const cart: Cart = {
-      id:               generateId("cart"),
-      items:            [],
-      subtotal:         0,
-      shipping_total:   SHIPPING_FLAT_RATE,
-      tax_total:        0,
-      total:            0,
-      discount_amount:  0,
-      email:            email,
-      created_at:       new Date().toISOString(),
-      updated_at:       new Date().toISOString(),
+      id: generateId("cart"),
+      items: [],
+      subtotal: 0,
+      shipping_total: SHIPPING_FLAT_RATE,
+      tax_total: 0,
+      total: 0,
+      discount_amount: 0,
+      email: email,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
     };
 
     carts.set(cart.id, cart);
@@ -61,7 +61,7 @@ export const CartService = {
     return cart;
   },
 
-  
+
 
   get(cartId: string): Cart {
     const cart = carts.get(cartId);
@@ -69,7 +69,7 @@ export const CartService = {
     return cart;
   },
 
-  
+
 
   async addItem(
     cartId: string,
@@ -78,8 +78,20 @@ export const CartService = {
     quantity = 1,
   ): Promise<Cart> {
     const cart = CartService.get(cartId);
+    // ─── Validate quantity ─────────────────────────────
+    if (
+      typeof quantity !== "number" ||
+      !isFinite(quantity) ||
+      quantity <= 0 ||
+      !Number.isInteger(quantity)
+    ) {
+      throw new ServiceError(
+        "INVALID_QUANTITY",
+        "Quantity must be a positive whole number"
+      );
+    }
 
-    
+
     const product = ProductModel.findById(productId);
     if (!product) {
       throw new ServiceError("PRODUCT_NOT_FOUND", `Product ${productId} not found`);
@@ -90,30 +102,36 @@ export const CartService = {
       throw new ServiceError("VARIANT_NOT_FOUND", `Variant ${variantId} not found`);
     }
 
-    
+
     const existingLine = cart.items.find((i) => i.variant_id === variantId);
     const currentQtyInCart = existingLine?.quantity ?? 0;
     const requested = currentQtyInCart + quantity;
 
-    if (variant.inventory_quantity < requested) {
+    const available =
+      typeof variant.inventory_quantity === "number" &&
+        isFinite(variant.inventory_quantity)
+        ? variant.inventory_quantity
+        : 0;
+
+    if (available < requested) {
       throw new ServiceError(
         "INSUFFICIENT_STOCK",
-        `Only ${variant.inventory_quantity} units available for "${variant.title}"`,
+        `Only ${available} units available for "${variant.title}"`
       );
     }
 
-    
+
     if (existingLine) {
       existingLine.quantity += quantity;
     } else {
       const line: CartItem = {
-        id:            generateId("cli"),
-        product_id:    productId,
-        variant_id:    variantId,
-        title:         product.title,
+        id: generateId("cli"),
+        product_id: productId,
+        variant_id: variantId,
+        title: product.title,
         variant_title: variant.title,
-        thumbnail:     product.thumbnail,
-        price:         variant.price,
+        thumbnail: product.thumbnail,
+        price: variant.price,
         quantity,
       };
       cart.items.push(line);
@@ -127,7 +145,7 @@ export const CartService = {
     return updated;
   },
 
-  
+
 
   async removeItem(cartId: string, lineItemId: string): Promise<Cart> {
     const cart = CartService.get(cartId);
@@ -147,7 +165,7 @@ export const CartService = {
     return updated;
   },
 
-  
+
 
   async updateQuantity(
     cartId: string,
@@ -188,7 +206,7 @@ export const CartService = {
     return updated;
   },
 
-  
+
 
   async applyDiscount(cartId: string, code: string): Promise<Cart> {
     const cart = CartService.get(cartId);
@@ -212,7 +230,7 @@ export const CartService = {
     return updated;
   },
 
-  
+
 
   async removeDiscount(cartId: string): Promise<Cart> {
     const cart = CartService.get(cartId);
@@ -222,7 +240,7 @@ export const CartService = {
     return updated;
   },
 
-  
+
 
   async setEmail(cartId: string, email: string): Promise<Cart> {
     const cart = CartService.get(cartId);
@@ -232,7 +250,7 @@ export const CartService = {
     return cart;
   },
 
-  
+
 
   async setShippingAddress(cartId: string, address: Address): Promise<Cart> {
     const cart = CartService.get(cartId);
@@ -243,7 +261,7 @@ export const CartService = {
     return updated;
   },
 
-  
+
 
   async setBillingAddress(cartId: string, address: Address): Promise<Cart> {
     const cart = CartService.get(cartId);
@@ -253,12 +271,12 @@ export const CartService = {
     return cart;
   },
 
-  
+
 
   async complete(cartId: string): Promise<{ cart: Cart; order_id: string }> {
     const cart = CartService.get(cartId);
 
-    
+
     if (!cart.email) {
       throw new ServiceError("MISSING_EMAIL", "Cart must have an email before completing");
     }
@@ -269,13 +287,13 @@ export const CartService = {
       throw new ServiceError("EMPTY_CART", "Cannot complete an empty cart");
     }
 
-    
+
     await sleep(200);
 
     const orderId = generateId("ord");
 
     await eventBus.emit(EVENT.CART_COMPLETED, {
-      cart_id:  cartId,
+      cart_id: cartId,
       order_id: orderId,
     });
 
@@ -285,18 +303,18 @@ export const CartService = {
     return { cart, order_id: orderId };
   },
 
-  
+
 
   async clear(cartId: string): Promise<Cart> {
     const cart = CartService.get(cartId);
-    cart.items           = [];
-    cart.discount_code   = undefined;
-    const updated        = _recalc(cart);
+    cart.items = [];
+    cart.discount_code = undefined;
+    const updated = _recalc(cart);
     carts.set(cartId, updated);
     return updated;
   },
 
-  
+
 
   summary(cartId: string): {
     item_count: number;
@@ -308,12 +326,12 @@ export const CartService = {
   } {
     const cart = CartService.get(cartId);
     return {
-      item_count:      cart.items.reduce((s, i) => s + i.quantity, 0),
-      subtotal:        cart.subtotal,
+      item_count: cart.items.reduce((s, i) => s + i.quantity, 0),
+      subtotal: cart.subtotal,
       discount_amount: cart.discount_amount,
-      shipping_total:  cart.shipping_total,
-      tax_total:       cart.tax_total,
-      total:           cart.total,
+      shipping_total: cart.shipping_total,
+      tax_total: cart.tax_total,
+      total: cart.total,
     };
   },
 };
@@ -321,13 +339,13 @@ export const CartService = {
 
 
 function _recalc(cart: Cart): Cart {
-  
+
   const subtotal = cart.items.reduce(
     (sum, item) => sum + item.price * item.quantity,
     0,
   );
 
-  
+
   let discountAmount = 0;
   if (cart.discount_code) {
     const rule = DISCOUNT_CODES[cart.discount_code];
@@ -336,23 +354,23 @@ function _recalc(cart: Cart): Cart {
     }
   }
 
-  
+
   const shippingTotal =
     subtotal - discountAmount >= FREE_SHIPPING_ABOVE ? 0 : SHIPPING_FLAT_RATE;
 
-  const taxBase  = Math.max(0, subtotal - discountAmount);
+  const taxBase = Math.max(0, subtotal - discountAmount);
   const taxTotal = calcTax(taxBase, TAX_RATE_PERCENT);
 
-  
+
   const total = taxBase + shippingTotal + taxTotal;
 
   return {
     ...cart,
     subtotal,
     discount_amount: discountAmount,
-    shipping_total:  shippingTotal,
-    tax_total:       taxTotal,
+    shipping_total: shippingTotal,
+    tax_total: taxTotal,
     total,
-    updated_at:      new Date().toISOString(),
+    updated_at: new Date().toISOString(),
   };
 }
