@@ -11,8 +11,8 @@ export type PaymentProvider = "stripe" | "manual";
 
 export interface InitiatePaymentInput {
   order_id: string;
-  amount: number;           
-  currency?: string;        
+  amount: number;
+  currency?: string;
   provider?: PaymentProvider;
   customer_email?: string;
 }
@@ -25,14 +25,14 @@ export interface CapturePaymentInput {
 export interface RefundPaymentInput {
   session_id: string;
   order_id: string;
-  amount: number;           
+  amount: number;
   reason?: string;
 }
 
 
 
 const sessions = new Map<string, PaymentSession>();
-const refunds  = new Map<string, Refund>();
+const refunds = new Map<string, Refund>();
 
 
 const orderSessionIndex = new Map<string, string>();
@@ -41,14 +41,14 @@ const orderSessionIndex = new Map<string, string>();
 
 export const PaymentService = {
 
-  
+
 
   async initiate(input: InitiatePaymentInput): Promise<PaymentSession> {
     const {
       order_id,
       amount,
-      currency    = "usd",
-      provider    = "stripe",
+      currency = "usd",
+      provider = "stripe",
       customer_email,
     } = input;
 
@@ -56,7 +56,7 @@ export const PaymentService = {
       throw new ServiceError("INVALID_AMOUNT", "Payment amount must be greater than zero");
     }
 
-    
+
     const existingSessionId = orderSessionIndex.get(order_id);
     if (existingSessionId) {
       const existing = sessions.get(existingSessionId);
@@ -69,28 +69,28 @@ export const PaymentService = {
     await sleep(200);
 
     const session: PaymentSession = {
-      id:          generateId("ps"),
+      id: generateId("ps"),
       provider_id: provider,
-      status:      "pending",
+      status: "pending",
       amount,
-      data:        {},
+      data: {},
     };
 
-    
+
     if (provider === "stripe") {
-      
+
       session.data = {
-        client_secret:      `pi_mock_${session.id}_secret_${Math.random().toString(36).slice(2)}`,
-        payment_intent_id:  `pi_mock_${session.id}`,
+        client_secret: `pi_mock_${session.id}_secret_${Math.random().toString(36).slice(2)}`,
+        payment_intent_id: `pi_mock_${session.id}`,
         currency,
         customer_email,
       };
     }
 
     if (provider === "manual") {
-      
+
       session.status = "authorized";
-      session.data   = { note: "Manual payment — no gateway" };
+      session.data = { note: "Manual payment — no gateway" };
     }
 
     sessions.set(session.id, session);
@@ -105,7 +105,7 @@ export const PaymentService = {
     return session;
   },
 
-  
+
 
   getSession(sessionId: string): PaymentSession {
     const session = sessions.get(sessionId);
@@ -121,7 +121,7 @@ export const PaymentService = {
     return sessions.get(sessionId);
   },
 
-  
+
 
   async authorize(sessionId: string): Promise<PaymentSession> {
     const session = PaymentService.getSession(sessionId);
@@ -141,7 +141,7 @@ export const PaymentService = {
     return session;
   },
 
-  
+
 
   async capture(input: CapturePaymentInput): Promise<PaymentSession> {
     const { session_id, order_id } = input;
@@ -156,7 +156,7 @@ export const PaymentService = {
 
     await sleep(300);
 
-    
+
 
     session.status = "captured";
     sessions.set(session_id, session);
@@ -169,7 +169,7 @@ export const PaymentService = {
     return session;
   },
 
-  
+
 
   async refund(input: RefundPaymentInput): Promise<Refund> {
     const { session_id, order_id, amount, reason = "customer_request" } = input;
@@ -183,14 +183,22 @@ export const PaymentService = {
       );
     }
 
-    if (amount <= 0) {
-      throw new ServiceError("INVALID_AMOUNT", "Refund amount must be greater than zero");
+    // ─── Strict refund validation ─────────────────────────────
+    if (
+      typeof amount !== "number" ||
+      !isFinite(amount) ||
+      amount <= 0 ||
+      !Number.isInteger(amount)
+    ) {
+      throw new ServiceError(
+        "INVALID_AMOUNT",
+        "Refund amount must be a positive whole number (in cents)"
+      );
     }
 
-    
-    const alreadyRefunded = _totalRefunded(session_id);
-    const remaining       = session.amount - alreadyRefunded;
 
+    const alreadyRefunded = Math.max(0, _totalRefunded(session_id));
+    const remaining = Math.max(0, session.amount - alreadyRefunded);
     if (amount > remaining) {
       throw new ServiceError(
         "REFUND_EXCEEDS_CHARGE",
@@ -198,12 +206,12 @@ export const PaymentService = {
       );
     }
 
-    await sleep(400); 
+    await sleep(400);
 
-    
+
 
     const refund: Refund = {
-      id:         generateId("ref"),
+      id: generateId("ref"),
       order_id,
       amount,
       reason,
@@ -212,10 +220,10 @@ export const PaymentService = {
 
     refunds.set(refund.id, refund);
 
-    
+
     const newTotal = alreadyRefunded + amount;
     if (newTotal >= session.amount) {
-      session.status = "captured"; 
+      session.status = "captured";
     }
     sessions.set(session_id, session);
 
@@ -243,7 +251,7 @@ export const PaymentService = {
 
     await eventBus.emit(EVENT.PAYMENT_FAILED, {
       order_id: orderId,
-      error:    "Payment session cancelled",
+      error: "Payment session cancelled",
     });
 
     return session;
@@ -254,24 +262,24 @@ export const PaymentService = {
     rawBody: string,
     signature: string,
   ): Promise<{ received: boolean }> {
-    
+
     console.log("[PaymentService] Stripe webhook received (mock):", signature.slice(0, 20));
     return { received: true };
   },
 
-  
+
 
   getRefunds(sessionId: string): Refund[] {
     return [...refunds.values()].filter(
       (r) => {
-        
+
         const sid = orderSessionIndex.get(r.order_id);
         return sid === sessionId;
       },
     );
   },
 
-  
+
 
   summary(sessionId: string): {
     charged: number;
@@ -279,19 +287,19 @@ export const PaymentService = {
     remaining: number;
     status: string;
   } {
-    const session     = PaymentService.getSession(sessionId);
-    const refunded    = _totalRefunded(sessionId);
-    const remaining   = Math.max(0, session.amount - refunded);
+    const session = PaymentService.getSession(sessionId);
+    const refunded = _totalRefunded(sessionId);
+    const remaining = Math.max(0, session.amount - refunded);
 
     return {
-      charged:   session.amount,
+      charged: session.amount,
       refunded,
       remaining,
-      status:    session.status,
+      status: session.status,
     };
   },
 
-  
+
 
   stats(): {
     total_sessions: number;
@@ -303,7 +311,7 @@ export const PaymentService = {
   } {
     const all = [...sessions.values()];
 
-    const totalRevenue  = all
+    const totalRevenue = all
       .filter((s) => s.status === "captured")
       .reduce((sum, s) => sum + s.amount, 0);
 
@@ -311,10 +319,10 @@ export const PaymentService = {
       .reduce((sum, r) => sum + r.amount, 0);
 
     return {
-      total_sessions:      all.length,
-      captured:            all.filter((s) => s.status === "captured").length,
-      pending:             all.filter((s) => s.status === "pending").length,
-      cancelled:           all.filter((s) => s.status === "cancelled").length,
+      total_sessions: all.length,
+      captured: all.filter((s) => s.status === "captured").length,
+      pending: all.filter((s) => s.status === "pending").length,
+      cancelled: all.filter((s) => s.status === "cancelled").length,
       total_revenue_cents: totalRevenue,
       total_refunded_cents: totalRefunded,
     };
