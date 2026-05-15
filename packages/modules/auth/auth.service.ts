@@ -32,6 +32,15 @@ interface CustomerRecord {
 const customersByEmail = new Map<string, CustomerRecord>();
 const customersById = new Map<string, CustomerRecord>();
 const sessions = new Map<string, AuthSession>();
+// ─── Password Reset Rate Limiting ─────────────────────────────
+
+const resetAttempts = new Map<
+  string,
+  { count: number; firstAttempt: number }
+>();
+
+const RESET_MAX_ATTEMPTS = 3;
+const RESET_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
 function _seed() {
   const id = "cust_demo_001";
@@ -247,6 +256,32 @@ export const AuthService = {
 
   async requestPasswordReset(email: string): Promise<{ reset_token: string }> {
     const emailKey = email.toLowerCase().trim();
+
+    // ─── Rate Limit Check ─────────────────────────────
+    const now = Date.now();
+    const attempt = resetAttempts.get(emailKey);
+
+    if (attempt) {
+      const elapsed = now - attempt.firstAttempt;
+
+      if (elapsed < RESET_WINDOW_MS) {
+        if (attempt.count >= RESET_MAX_ATTEMPTS) {
+          throw new ServiceError(
+            "RATE_LIMIT_EXCEEDED",
+            "Too many password reset attempts. Please try again later."
+          );
+        }
+
+        attempt.count += 1;
+        resetAttempts.set(emailKey, attempt);
+      } else {
+        // Reset window expired → start new window
+        resetAttempts.set(emailKey, { count: 1, firstAttempt: now });
+      }
+    } else {
+      resetAttempts.set(emailKey, { count: 1, firstAttempt: now });
+    }
+
     const record = customersByEmail.get(emailKey);
 
     await sleep(200);
